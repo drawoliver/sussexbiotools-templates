@@ -1,4 +1,4 @@
-# Copied from the sussexbiotools platform at commit af50b68. Do not edit.
+# Copied from the sussexbiotools platform at commit 4a4072f. Do not edit.
 """The tool contract: a tool is a typed Python function plus a decorator.
 
     @tool(id="famsa_align", version="0.1.0", title="Align sequences (FAMSA)")
@@ -104,6 +104,8 @@ class ToolSpec:
     cpus: int = 1
     gpus: int = 0
     programs: tuple[str, ...] = ()
+    host: str = ""  # preferred compute host (see hosts.toml); "" means the local host
+    gated: bool = False  # expensive tool: dispatch requires the server password
     source: str = ""  # "" for the platform's own tools, else the student source's name
 
 
@@ -132,6 +134,8 @@ def tool(
     cpus: int = 1,
     gpus: int = 0,
     programs: tuple[str, ...] = (),
+    host: str = "",
+    gated: bool = False,
 ) -> Callable[[Callable[..., None]], Callable[..., None]]:
     """Register a function as a tool."""
 
@@ -156,6 +160,8 @@ def tool(
             cpus=cpus,
             gpus=gpus,
             programs=programs,
+            host=host,
+            gated=gated,
         )
         return func
 

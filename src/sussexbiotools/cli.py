@@ -1,4 +1,4 @@
-# Copied from the sussexbiotools platform at commit af50b68. Do not edit.
+# Copied from the sussexbiotools platform at commit 4a4072f. Do not edit.
 """Command line: ``sussexbiotools run <tool> ...``, ``runs``, ``show``, ``serve``.
 
 Each tool gets its own ``run`` subcommand, generated from its signature, so
@@ -18,7 +18,7 @@ from typing import Annotated, Any
 import click
 import typer
 
-from . import runs
+from . import dispatch, runs
 from .registry import BROKEN, ToolSpec, load_tools
 
 app = typer.Typer(
@@ -38,6 +38,8 @@ def _follow(run_id: str) -> dict[str, Any]:
     pos = 0
     while True:
         m = runs.get_run(run_id)
+        if m["status"] == "dispatched":
+            m = dispatch.poll(run_id)  # collect the remote run once it has ended
         if path.is_file():
             with path.open() as fh:
                 fh.seek(pos)
@@ -53,13 +55,19 @@ def _follow(run_id: str) -> dict[str, Any]:
 def _command_for(spec: ToolSpec):
     def command(**kwargs: Any) -> None:
         detach = kwargs.pop("detach")
+        # host/password are only added when the tool has no param of that name.
+        host = kwargs.pop("host", "") or None
+        password = kwargs.pop("password", "") or None
         inputs = {i.name: kwargs.pop(i.name) for i in spec.inputs}
         try:
             run_id = runs.create_run(spec, kwargs, inputs)
         except runs.RunError as e:
             raise typer.BadParameter(str(e)) from e
-        runs.launch(run_id)
-        typer.echo(f"run {run_id}")
+        try:
+            where = dispatch.start(run_id, host_name=host, password=password)
+        except dispatch.DispatchError as e:
+            raise typer.BadParameter(str(e)) from e
+        typer.echo(f"run {run_id} on {where}")
         if detach:
             return
         m = _follow(run_id)
@@ -96,6 +104,31 @@ def _command_for(spec: ToolSpec):
                     metavar="|".join(p.choices) if p.choices else None,
                     click_type=click.Choice(p.choices) if p.choices else None,
                 ),
+            )
+        )
+    # Platform options share the command's flat namespace with the tool's own
+    # parameters, so only add one when the tool has not already used that name
+    # (e.g. ncbi_virus_fetch has its own `host`). Such a tool keeps its default
+    # compute host.
+    reserved = {i.name for i in spec.inputs} | {p.name for p in spec.params}
+    if "host" not in reserved:
+        params.append(
+            inspect.Parameter(
+                "host",
+                inspect.Parameter.KEYWORD_ONLY,
+                annotation=str,
+                default=typer.Option(
+                    "", help="Compute host to run on (see `hosts`). Default: the tool's."
+                ),
+            )
+        )
+    if "password" not in reserved:
+        params.append(
+            inspect.Parameter(
+                "password",
+                inspect.Parameter.KEYWORD_ONLY,
+                annotation=str,
+                default=typer.Option("", help="Password, for tools that require one."),
             )
         )
     params.append(
@@ -150,6 +183,29 @@ def execute(run_id: str) -> None:
     """Run a queued run in this process (used by the executors)."""
     m = runs.execute(run_id)
     raise typer.Exit(0 if m["status"] == "succeeded" else 1)
+
+
+@app.command()
+def version() -> None:
+    """Print the installed code version (its git commit). Dispatch checks this."""
+    typer.echo(runs.code_version())
+
+
+@app.command()
+def hosts() -> None:
+    """List the compute hosts a run can be sent to, and what each can run."""
+    for name, h in dispatch.load_hosts().items():
+        where = "local (in place)" if h.is_local else h.ssh
+        gpus = ",".join(map(str, h.gpus)) or "-"
+        progs = " ".join(h.programs) or "-"
+        typer.echo(f"{name}: {where}  gpus={gpus}  programs={progs}")
+
+
+@app.command()
+def poll() -> None:
+    """Collect any dispatched runs whose remote process has finished."""
+    done = dispatch.poll_active()
+    typer.echo(f"collected {len(done)} run(s)" + (": " + ", ".join(done) if done else ""))
 
 
 def _who(by: str | None) -> str:
