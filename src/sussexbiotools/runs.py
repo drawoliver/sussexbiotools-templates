@@ -1,4 +1,4 @@
-# Copied from the sussexbiotools platform at commit af50b68. Do not edit.
+# Copied from the sussexbiotools platform at commit 4a4072f. Do not edit.
 """Run folders: the history, the provenance and the hand-off between tools.
 
 Every run is one folder under the runs directory:
@@ -37,7 +37,7 @@ from .registry import ToolError, ToolSpec, coerce, get_tool
 
 MANIFEST = "manifest.json"
 LOG = "log.txt"
-ACTIVE = {"queued", "running"}
+ACTIVE = {"queued", "running", "dispatched"}
 
 
 class RunError(ValueError):
